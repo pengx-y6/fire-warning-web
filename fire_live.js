@@ -40,8 +40,12 @@ render = function () {
   document.getElementById("event-date").value = savedDate;
   document.getElementById("event-keyword").value = savedKeyword;
 
+  paintLiveView(true);
+};
+
+function paintLiveView(updateEvents) {
   if (!edgeDashboard || !edgeLatest) {
-    renderEventResults();
+    if (updateEvents) renderEventResults();
     return;
   }
 
@@ -74,17 +78,18 @@ render = function () {
   );
 
   if (feedBox && cam) {
-    feedBox.replaceChildren();
-
-    const title = document.createElement("strong");
+    let title = feedBox.querySelector("strong");
+    if (cameraImage.parentElement !== feedBox) {
+      feedBox.replaceChildren();
+      title = document.createElement("strong");
+      feedBox.appendChild(title);
+      if (cam.online) feedBox.appendChild(cameraImage);
+    } else if (!cam.online) {
+      cameraImage.remove();
+    }
     title.textContent =
       `CAM-01｜${cam.online ? "在线" : "离线"}｜${cam.state}`;
-    feedBox.appendChild(title);
-
-    if (cam.online) {
-      feedBox.appendChild(cameraImage);
-      syncCameraStream();
-    }
+    if (cam.online) syncCameraStream();
   }
 
   const detailBox = document.querySelector(
@@ -116,8 +121,8 @@ render = function () {
     "采集时间：" +
     new Date(edgeDashboard.collectedAt).toLocaleString("zh-CN");
 
-  renderEventResults();
-};
+  if (updateEvents) renderEventResults();
+}
 
 async function refreshEdgeData() {
   if (edgeLoading) return;
@@ -125,6 +130,7 @@ async function refreshEdgeData() {
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
+  let eventsChanged = false;
 
   try {
     const paths = [
@@ -152,6 +158,7 @@ async function refreshEdgeData() {
       throw new Error("事件数据格式错误");
     }
 
+    eventsChanged = JSON.stringify(events) !== JSON.stringify(eventState.rows);
     edgeDashboard = dashboard;
     edgeLatest = latest;
     eventState.rows = events;
@@ -168,7 +175,12 @@ async function refreshEdgeData() {
   } finally {
     clearTimeout(timeout);
     edgeLoading = false;
-    render();
+    if (page === "fire" && edgeDashboard && edgeLatest &&
+        cameraImage.isConnected) {
+      paintLiveView(eventsChanged);
+    } else {
+      render();
+    }
     syncCameraStream();
   }
 }
