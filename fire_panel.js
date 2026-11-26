@@ -1,6 +1,6 @@
 // 公开网页目前还没有可访问的现场接口。
 // 以后接入现场 HTTPS 接口时，在这里填写地址，不要填写 127.0.0.1。
-const FIRE_API_BASE = "";
+const FIRE_API_BASE = "https://livable-enviable-unison.ngrok-free.dev";
 
 const eventState = {
   kind: "all",
@@ -112,10 +112,10 @@ render = function () {
     cards[1].querySelector(".sub").textContent = "暂无推理数据";
   }
  if (cards[2]) {
-   cards[2].querySelector(".metric").innerHTML =
-     "2,359<small>ms</small>";
-   cards[2].querySelector(".sub").textContent =
-     "11月26日本地火焰告警实测，非实时数据";
+    cards[2].querySelector(".metric").innerHTML =
+    "2,359<small>ms</small>";
+    cards[2].querySelector(".sub").textContent =
+    "11月26日本地火焰告警实测，非实时数据";
  }
   if (cards[3]) {
     cards[3].querySelector(".sub").textContent = "传感器尚未接入";
@@ -303,7 +303,10 @@ async function loadEvents() {
   try {
     const response = await fetch(
       FIRE_API_BASE + "/api/fire/events",
-      { cache: "no-store" }
+      {
+        cache: "no-store",
+        headers: { "ngrok-skip-browser-warning": "1" }
+      }
     );
     if (!response.ok) throw new Error("事件接口不可用");
 
@@ -323,6 +326,4 @@ $("configure").style.display = "none";
 $("refresh").style.display = "none";
 $("demo").style.display = "none";
 
-setInterval(loadEvents, 10000);
-render();
 loadEvents();
