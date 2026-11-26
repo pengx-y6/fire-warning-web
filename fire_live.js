@@ -3,6 +3,17 @@ const previousRender = render;
 let edgeDashboard = null;
 let edgeLatest = null;
 let edgeLoading = false;
+let currentFrameUrl = null;
+let frameDecodeInFlight = false;
+let streamController = null;
+let streamActive = false;
+let nextStreamRetryAt = 0;
+
+// Keep the same image element when dashboard data refreshes, so video does not
+// flash or restart every five seconds.
+const cameraImage = document.createElement("img");
+cameraImage.id = "fire-current-frame";
+cameraImage.alt = "CAM-01 实时带框画面";
 
 const liveStyle = document.createElement("style");
 liveStyle.textContent = `
@@ -71,12 +82,8 @@ render = function () {
     feedBox.appendChild(title);
 
     if (cam.online) {
-      const img = document.createElement("img");
-      img.id = "fire-current-frame";
-      img.alt = "CAM-01 实时带框画面";
-      img.src =
-        `${FIRE_API_BASE}/api/fire/frame/CAM-01?t=${Date.now()}`;
-      feedBox.appendChild(img);
+      feedBox.appendChild(cameraImage);
+      syncCameraStream();
     }
   }
 
@@ -162,21 +169,103 @@ async function refreshEdgeData() {
     clearTimeout(timeout);
     edgeLoading = false;
     render();
+    syncCameraStream();
   }
 }
 
-function refreshCameraFrame() {
-  if (page !== "fire" ||
-      document.visibilityState !== "visible" ||
-      !edgeLatest?.cameras?.["CAM-01"]?.online) return;
+function showStreamFrame(jpeg) {
+  if (frameDecodeInFlight) return;
+  frameDecodeInFlight = true;
 
-  const img = document.getElementById("fire-current-frame");
-  if (img) {
-    img.src =
-      `${FIRE_API_BASE}/api/fire/frame/CAM-01?t=${Date.now()}`;
+  const url = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
+  const preloaded = new Image();
+  preloaded.src = url;
+  preloaded.decode().then(() => {
+    if (!cameraImage.isConnected) return;
+    const oldUrl = currentFrameUrl;
+    cameraImage.src = url;
+    currentFrameUrl = url;
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+  }).catch(error => {
+    console.warn("CAM-01 画面解码失败", error);
+  }).finally(() => {
+    if (currentFrameUrl !== url) URL.revokeObjectURL(url);
+    frameDecodeInFlight = false;
+  });
+}
+
+function markerAt(bytes, from, secondByte) {
+  for (let i = from; i < bytes.length - 1; i++) {
+    if (bytes[i] === 0xff && bytes[i + 1] === secondByte) return i;
+  }
+  return -1;
+}
+
+function takeFrames(bytes) {
+  while (true) {
+    const start = markerAt(bytes, 0, 0xd8);
+    if (start < 0) return bytes.slice(-1);
+    const end = markerAt(bytes, start + 2, 0xd9);
+    if (end < 0) return bytes.slice(start);
+    showStreamFrame(bytes.slice(start, end + 2));
+    bytes = bytes.slice(end + 2);
+  }
+}
+
+async function runCameraStream() {
+  streamActive = true;
+  const controller = new AbortController();
+  streamController = controller;
+
+  try {
+    const response = await fetch(
+      `${FIRE_API_BASE}/api/fire/stream/CAM-01`,
+      {
+        cache: "no-store",
+        signal: controller.signal,
+        headers: { "ngrok-skip-browser-warning": "1" }
+      }
+    );
+    if (!response.ok || !response.body) {
+      throw new Error(`画面流接口：${response.status}`);
+    }
+
+    const reader = response.body.getReader();
+    let pending = new Uint8Array(0);
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const combined = new Uint8Array(pending.length + value.length);
+      combined.set(pending);
+      combined.set(value, pending.length);
+      pending = takeFrames(combined);
+      if (pending.length > 2_000_000) pending = new Uint8Array(0);
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      console.warn("CAM-01 画面流中断，将自动重连", error);
+    }
+  } finally {
+    streamController = null;
+    streamActive = false;
+    nextStreamRetryAt = Date.now() + 2000;
+  }
+}
+
+function syncCameraStream() {
+  const shouldRun = page === "fire" &&
+    document.visibilityState === "visible" &&
+    edgeLatest?.cameras?.["CAM-01"]?.online &&
+    cameraImage.isConnected;
+
+  if (!shouldRun) {
+    streamController?.abort();
+  } else if (!streamActive && Date.now() >= nextStreamRetryAt) {
+    runCameraStream();
   }
 }
 
 refreshEdgeData();
 setInterval(refreshEdgeData, 5000);
-setInterval(refreshCameraFrame, 2000);
+setInterval(syncCameraStream, 1000);
+document.addEventListener("visibilitychange", syncCameraStream);
