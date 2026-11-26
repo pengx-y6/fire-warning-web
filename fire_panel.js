@@ -111,9 +111,12 @@ render = function () {
   if (cards[1]) {
     cards[1].querySelector(".sub").textContent = "暂无推理数据";
   }
-  if (cards[2]) {
-    cards[2].querySelector(".sub").textContent = "暂无告警时延数据";
-  }
+ if (cards[2]) {
+   cards[2].querySelector(".metric").innerHTML =
+     "2,359<small>ms</small>";
+   cards[2].querySelector(".sub").textContent =
+     "11月26日本地火焰告警实测，非实时数据";
+ }
   if (cards[3]) {
     cards[3].querySelector(".sub").textContent = "传感器尚未接入";
   }
